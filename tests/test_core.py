@@ -123,12 +123,14 @@ def load_webhook():
     db = types.ModuleType("db")
     db.farmers, db.alerts = FakeTable(), FakeTable()
     db.update, db.ConditionFailed = fake_update, ConditionFailed
-    used = {}
 
-    def take_quota(chat_id, today, limit):
-        n = used.get((chat_id, today), 0)
-        used[(chat_id, today)] = n + 1
-        return n < limit
+    def take_quota(chat_id, today, limit):  # same row fields as db.take_quota, so /start can't hide a reset
+        row = db.farmers.rows.setdefault(chat_id, {"chat_id": chat_id})
+        n = row.get("q_n", 0) if row.get("q_day") == today else 0
+        if n >= limit:
+            return False
+        row.update(q_n=n + 1, q_day=today)
+        return True
     db.take_quota = take_quota
     tg = types.ModuleType("telegram")
     tg.send_message = lambda chat_id, text, markup=None: sent.append((text, markup))
@@ -234,3 +236,16 @@ def test_daily_question_quota():
     webhook.handler(msg(chat, voice={"file_id": "second", "duration": 5}), None)
     assert invoked == [{"chat_id": "4", "file_id": "first"}]
     assert "सीमा" in sent[-1][0]
+
+
+def test_restart_keeps_quota_and_village_list():
+    webhook, db, sent, invoked = load_webhook()
+    chat = {"id": 6}
+    register(webhook, chat)
+    webhook.DAILY_QUESTIONS = 1
+    webhook.handler(msg(chat, text="/add Sita"), None)
+    webhook.handler(msg(chat, voice={"file_id": "first", "duration": 5}), None)
+    register(webhook, chat)  # /start again
+    webhook.handler(msg(chat, voice={"file_id": "second", "duration": 5}), None)
+    assert invoked == [{"chat_id": "6", "file_id": "first"}]
+    assert db.farmers.rows["6"]["members"] == [{"name": "Sita", "crop": "default"}]

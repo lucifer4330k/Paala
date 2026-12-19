@@ -115,8 +115,10 @@ def handle(update):
     text = (msg.get("text") or "").strip()
 
     if text.startswith("/start"):
-        db.farmers.put_item(Item={"chat_id": chat_id, "step": "lang", "created": int(time.time()),
-                                  "name": (msg.get("from") or {}).get("first_name", "Kisan")[:40]})
+        # update, not put: re-registering must keep the question quota and the village list
+        db.update(db.farmers, {"chat_id": chat_id},
+                  {"step": "lang", "created": int(time.time()),
+                   "name": (msg.get("from") or {}).get("first_name", "Kisan")[:40]})
         tg.send_message(chat_id, "🌾 नमस्ते! मैं पाला हूँ — आपका पाला (frost) अलर्ट साथी।\n"
                                  "भाषा चुनें / Choose language:",
                         {"inline_keyboard": [[{"text": label, "callback_data": f"lang:{code}"}
