@@ -9,7 +9,7 @@ import boto3
 from boto3.dynamodb.conditions import Attr
 
 import db
-from weather import frost_risk, night_forecast
+from weather import frost_risk, hazards, night_forecast
 
 s3 = boto3.client("s3")
 lam = boto3.client("lambda")
@@ -44,7 +44,8 @@ def _risk_at(point):
     if hit and time.time() - hit[0] < 600:
         return hit[1]
     try:
-        risk = frost_risk(night_forecast(point[0], point[1]))
+        n, b = night_forecast(point[0], point[1]), db.bias_for(point)
+        risk = {**frost_risk(n, b), **hazards(n, b), "bias": round(b, 1)}
     except Exception as e:
         return {"level": "unknown", "error": str(e)[:100]}  # not cached, so the next load retries
     _forecasts[point] = (time.time(), risk)
@@ -63,15 +64,21 @@ def risk_map():
                   for f, p, r in zip(farmers, fpts, risks[len(VILLAGES):])]
 
     # shortcut: full table scan of alerts; add a GSI on ts once there are thousands
-    alerts = sorted(db.scan_all(db.alerts), key=lambda a: a["ts"], reverse=True)[:20]
+    all_alerts = db.scan_all(db.alerts)
+    alerts = sorted(all_alerts, key=lambda a: a["ts"], reverse=True)[:20]
+    stats = {"frost_confirmed": sum(a.get("feedback") == "yes" for a in all_alerts),
+             "no_frost_reported": sum(a.get("feedback") == "no" for a in all_alerts),
+             "village_members": sum(len(f.get("members", [])) for f in farmers),
+             "places_calibrated": sum(1 for c in db.scan_all(db.calibration) if c.get("samples"))}
     recent = [{"ts": int(a["ts"]), "name": a.get("name", "")[:20], "crop": a.get("crop"),
                "level": a.get("level"), "tmin": float(a.get("tmin", 0)), "coldest_at": a.get("coldest_at"),
-               "text": a.get("text", ""),
+               "text": a.get("text", ""), "fog": bool(a.get("fog")), "feedback": a.get("feedback"),
                "audio": s3.generate_presigned_url("get_object", ExpiresIn=3600,
                                                   Params={"Bucket": os.environ["AUDIO_BUCKET"],
                                                           "Key": a["audio_key"]})}
               for a in alerts]
-    return {"generated": int(time.time()), "villages": villages, "farmers": farmer_pts, "alerts": recent}
+    return {"generated": int(time.time()), "villages": villages, "farmers": farmer_pts, "alerts": recent,
+            "stats": stats}
 
 
 def resp(code, body):

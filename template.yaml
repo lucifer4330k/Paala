@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Paala - evening frost alerts for farmers as Hindi voice notes on Telegram
+Description: Paala - evening frost alerts for farmers as voice notes on Telegram
 
 Parameters:
   TelegramBotToken:
@@ -17,6 +17,11 @@ Parameters:
     NoEcho: true
     MinLength: 8
     Description: Key the dashboard sends to trigger "Run tonight's scan"
+  BotUsername:
+    Type: String
+    Default: ''
+    AllowedPattern: '[A-Za-z0-9_]{0,32}'
+    Description: Bot username without @, used in the WhatsApp share link (optional)
   ModelId:
     Type: String
     Default: us.amazon.nova-lite-v1:0
@@ -31,9 +36,11 @@ Globals:
       Variables:
         FARMERS_TABLE: !Ref FarmersTable
         ALERTS_TABLE: !Ref AlertsTable
+        CALIBRATION_TABLE: !Ref CalibrationTable
         AUDIO_BUCKET: !Ref AudioBucket
         # shortcut: token as env var is visible in the Lambda console; move to Secrets Manager for production
         TELEGRAM_TOKEN: !Ref TelegramBotToken
+        BOT_USERNAME: !Ref BotUsername
         MODEL_ID: !Ref ModelId
         AI_REGION: us-east-1
 
@@ -57,6 +64,16 @@ Resources:
       KeySchema:
         - {AttributeName: chat_id, KeyType: HASH}
         - {AttributeName: ts, KeyType: RANGE}
+
+  # One row per field location (~1 km): last raw forecast and the learned forecast bias
+  CalibrationTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: loc, AttributeType: S}
+      KeySchema:
+        - {AttributeName: loc, KeyType: HASH}
 
   AudioBucket:
     Type: AWS::S3::Bucket
@@ -88,8 +105,12 @@ Resources:
       Environment:
         Variables:
           TELEGRAM_SECRET: !Ref TelegramSecret
+          VOICE_FN: !Ref VoiceFn
       Policies:
         - DynamoDBCrudPolicy: {TableName: !Ref FarmersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref AlertsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref CalibrationTable}
+        - LambdaInvokePolicy: {FunctionName: !Ref VoiceFn}
         - Statement:
             - Effect: Allow
               Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
@@ -102,6 +123,21 @@ Resources:
             Path: /telegram
             Method: POST
 
+  VoiceFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: voice.handler
+      Timeout: 150
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
+        - DynamoDBReadPolicy: {TableName: !Ref CalibrationTable}
+        - S3CrudPolicy: {BucketName: !Ref AudioBucket}
+        - Statement:
+            - Effect: Allow
+              Action: [transcribe:StartTranscriptionJob, transcribe:GetTranscriptionJob,
+                       bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream, polly:SynthesizeSpeech]
+              Resource: '*'
+
   FrostScanFn:
     Type: AWS::Serverless::Function
     Properties:
@@ -110,6 +146,7 @@ Resources:
       Policies:
         - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
         - DynamoDBCrudPolicy: {TableName: !Ref AlertsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref CalibrationTable}
         - S3CrudPolicy: {BucketName: !Ref AudioBucket}
         - Statement:
             - Effect: Allow
@@ -120,6 +157,40 @@ Resources:
           Type: ScheduleV2
           Properties:
             ScheduleExpression: cron(0 17 * * ? *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+
+  MorningFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: followup.handler
+      Timeout: 120
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref AlertsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref CalibrationTable}
+      Events:
+        Morning:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 8 * * ? *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+
+  WeeklyFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: weekly.handler
+      Timeout: 300
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
+        - DynamoDBReadPolicy: {TableName: !Ref CalibrationTable}
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, polly:SynthesizeSpeech]
+              Resource: '*'
+      Events:
+        Sunday:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 18 ? * SUN *)
             ScheduleExpressionTimezone: Asia/Kolkata
 
   ApiFn:
@@ -133,6 +204,7 @@ Resources:
       Policies:
         - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
         - DynamoDBReadPolicy: {TableName: !Ref AlertsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref CalibrationTable}
         - S3ReadPolicy: {BucketName: !Ref AudioBucket}
         - LambdaInvokePolicy: {FunctionName: !Ref FrostScanFn}
       Events:

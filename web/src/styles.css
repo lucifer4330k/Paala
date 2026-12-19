@@ -31,6 +31,16 @@ h1, h2, p { margin: 0; }
 .legend li { display: flex; align-items: center; gap: 10px; }
 .dot { display: inline-block; border-radius: 50%; }
 .dot.ring { width: 12px; height: 12px; border: 3px solid #fff; }
+.dot.ring.fog { border: 2px dashed #C9D3E6; }
+
+.stats { margin: 0; display: grid; gap: 8px; }
+.stats div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+  padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.stats dt { font-size: 15px; color: var(--ink); }
+.stats dd { margin: 0; font-size: 24px; font-weight: 600; color: var(--frost); font-variant-numeric: tabular-nums; }
+.feedback { margin-top: 6px; font-size: 14px; }
+.feedback.yes { color: var(--frost); }
+.feedback.no { color: var(--muted); }
 
 .rail {
   background: var(--dusk); border-left: 1px solid var(--line);

@@ -61,12 +61,16 @@ export default function App() {
           />
           {points.map((p, i) => (
             <CircleMarker key={i} center={[p.lat, p.lon]} radius={lv(p.level).r}
-              pathOptions={{ color: p.farmer ? '#FFFFFF' : lv(p.level).color, weight: p.farmer ? 3 : 1,
+              pathOptions={{ color: p.farmer ? '#FFFFFF' : p.fog ? '#C9D3E6' : lv(p.level).color,
+                weight: p.farmer || p.fog ? 3 : 1, dashArray: p.fog ? '3 4' : null,
                 fillColor: lv(p.level).color, fillOpacity: 0.85 }}>
               <Tooltip>
                 <strong>{p.farmer ? `${p.name} · ${p.crop}` : p.name}</strong><br />
                 {lv(p.level).en} · min {p.tmin}°C at {p.coldest_at}<br />
                 soil {p.soil_min}°C{p.clear ? ', clear sky' : ''}{p.calm ? ', calm wind' : ''}
+                {p.fog && <><br />Dense fog at dawn: {p.visibility_m} m at {p.fog_at}</>}
+                {p.cold_wave && <><br />Cold wave: protect livestock</>}
+                {p.bias ? <><br />Forecast corrected by {p.bias > 0 ? '+' : ''}{p.bias}°C from past nights</> : null}
               </Tooltip>
             </CircleMarker>
           ))}
@@ -75,6 +79,7 @@ export default function App() {
           {['none', 'moderate', 'high', 'severe'].map((l) => (
             <li key={l}><span className="dot" style={{ background: LEVELS[l].color, width: LEVELS[l].r, height: LEVELS[l].r }} />{LEVELS[l].en}</li>
           ))}
+          <li><span className="dot ring fog" />Dense fog at dawn</li>
           <li><span className="dot ring" />Registered farmer</li>
         </ul>
       </main>
@@ -82,7 +87,7 @@ export default function App() {
       <aside className="rail">
         <header>
           <h1 lang="hi">पाला</h1>
-          <p className="tag">Tonight's frost forecast for farm fields, sent to farmers at 5 PM as a Hindi voice note.</p>
+          <p className="tag">Tonight's frost forecast for farm fields, sent to farmers at 5 PM as a voice note in their own language.</p>
         </header>
 
         {error && <p className="error" role="alert">{error}</p>}
@@ -101,6 +106,16 @@ export default function App() {
           </ol>
           {data && <p className="muted small">{data.farmers.length} {data.farmers.length === 1 ? 'farmer' : 'farmers'} registered · updated {timeAgo(data.generated)}</p>}
         </section>
+
+        {data?.stats && (
+          <section aria-label="Impact so far">
+            <dl className="stats">
+              <div><dt>Frost nights confirmed by farmers</dt><dd>{data.stats.frost_confirmed}</dd></div>
+              <div><dt>Villagers warned through leaders</dt><dd>{data.stats.village_members}</dd></div>
+              <div><dt>Places with a corrected forecast</dt><dd>{data.stats.places_calibrated}</dd></div>
+            </dl>
+          </section>
+        )}
 
         <section>
           <button className="scan" onClick={runScan} disabled={scan === 'running'}>
@@ -124,7 +139,8 @@ export default function App() {
                   <span>{a.name} · {a.crop}</span>
                   <span className="muted small">{timeAgo(a.ts)}</span>
                 </div>
-                <div className="small"><span style={{ color: lv(a.level).color }}>{lv(a.level).en}</span> · min {a.tmin}°C at {a.coldest_at}</div>
+                <div className="small"><span style={{ color: lv(a.level).color }}>{lv(a.level).en}</span> · min {a.tmin}°C at {a.coldest_at}{a.fog ? ' · dense fog at dawn' : ''}</div>
+                {a.feedback && <p className={`feedback ${a.feedback}`}>{a.feedback === 'yes' ? 'Farmer confirmed frost the next morning' : 'Farmer saw no frost the next morning'}</p>}
                 <p lang="hi" className="said">{a.text}</p>
                 <audio controls preload="none" src={a.audio} aria-label={`Voice alert for ${a.name}`} />
               </li>

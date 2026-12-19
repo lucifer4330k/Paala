@@ -33,5 +33,20 @@
     "Give a light irrigation this evening",
     "Light smoky fires along the field edges late at night",
     "Cover nurseries and young plants before sunset"
+  ],
+  "_flowering_days_after_sowing": {
+    "sarson": [40, 90],
+    "chana": [50, 100],
+    "gehun": [80, 110]
+  },
+  "_livestock": [
+    "Keep animals in a shed at night, closed on the north and west sides, with dry straw bedding",
+    "Cover calves and weak animals with jute sacks; do not tie animals in the open tonight",
+    "Give lukewarm water and some extra feed such as jaggery or mustard cake in the morning"
+  ],
+  "_fog": [
+    "Start the trip to the mandi after the fog lifts, usually around 9 to 10 AM",
+    "If you must drive in fog, go slowly with low-beam lights and keep a long gap from the vehicle ahead",
+    "Put reflective tape on tractor trolleys and carts"
   ]
 }
