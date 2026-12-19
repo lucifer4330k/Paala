@@ -1,0 +1,37 @@
+{
+  "_sources": [
+    "IMD Agromet Advisory Service (Gramin Krishi Mausam Sewa) district bulletins, Dec-Jan cold wave / ground frost advisories",
+    "ICAR-IARI New Delhi weekly agromet advisories for rabi crops",
+    "State Krishi Vigyan Kendra (KVK) frost-protection advisories for Punjab, Haryana and Rajasthan"
+  ],
+  "sarson": [
+    "Give a light irrigation this evening; moist soil holds heat and keeps the crop warmer at night",
+    "Light smoky fires of crop waste along the north-west edge of the field after midnight, when it is coldest",
+    "If frost is severe, spray sulphuric acid at 1 ml per litre of water (0.1%) or thiourea at 1 g per litre"
+  ],
+  "aloo": [
+    "Give a light irrigation this evening; never leave the field dry on a frost night",
+    "Light smoky fires along the field edges late at night to keep cold air away",
+    "Do not irrigate heavily or spray fertiliser tonight; watch leaves for blight in foggy weather"
+  ],
+  "chana": [
+    "Give a light irrigation this evening to protect flowers and pods",
+    "Light smoky fires on the north-west side of the field after midnight",
+    "If frost is severe, spray sulphuric acid at 1 ml per litre of water (0.1%)"
+  ],
+  "gehun": [
+    "Give a light irrigation this evening if the field is dry",
+    "Wheat is hardy before flowering, but protect it with irrigation if frost comes at flowering time",
+    "Do not apply urea or other sprays on a frost night"
+  ],
+  "sabzi": [
+    "Cover the nursery and young plants with straw, jute or plastic sheet before sunset; remove it in the morning sun",
+    "Give a light irrigation this evening",
+    "Put a straw or thatch windbreak on the north-west side of nursery beds"
+  ],
+  "default": [
+    "Give a light irrigation this evening",
+    "Light smoky fires along the field edges late at night",
+    "Cover nurseries and young plants before sunset"
+  ]
+}

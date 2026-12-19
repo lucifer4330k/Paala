@@ -1,0 +1,150 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Paala - evening frost alerts for farmers as Hindi voice notes on Telegram
+
+Parameters:
+  TelegramBotToken:
+    Type: String
+    NoEcho: true
+    Description: Bot token from @BotFather
+  TelegramSecret:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[A-Za-z0-9_-]{16,256}'
+    Description: Random string Telegram echoes in a header so the webhook can reject forged calls
+  DemoKey:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Key the dashboard sends to trigger "Run tonight's scan"
+  ModelId:
+    Type: String
+    Default: us.amazon.nova-lite-v1:0
+
+Globals:
+  Function:
+    Runtime: python3.12
+    CodeUri: src/
+    MemorySize: 512
+    Timeout: 29
+    Environment:
+      Variables:
+        FARMERS_TABLE: !Ref FarmersTable
+        ALERTS_TABLE: !Ref AlertsTable
+        AUDIO_BUCKET: !Ref AudioBucket
+        # shortcut: token as env var is visible in the Lambda console; move to Secrets Manager for production
+        TELEGRAM_TOKEN: !Ref TelegramBotToken
+        MODEL_ID: !Ref ModelId
+        AI_REGION: us-east-1
+
+Resources:
+  FarmersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: chat_id, AttributeType: S}
+      KeySchema:
+        - {AttributeName: chat_id, KeyType: HASH}
+
+  AlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: chat_id, AttributeType: S}
+        - {AttributeName: ts, AttributeType: N}
+      KeySchema:
+        - {AttributeName: chat_id, KeyType: HASH}
+        - {AttributeName: ts, KeyType: RANGE}
+
+  AudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - {Id: expire-audio, Status: Enabled, ExpirationInDays: 30}
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowMethods: [GET, POST]
+        AllowHeaders: [content-type, x-demo-key]
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+  WebhookFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: webhook.handler
+      Environment:
+        Variables:
+          TELEGRAM_SECRET: !Ref TelegramSecret
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref FarmersTable}
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource: '*'
+      Events:
+        Telegram:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /telegram
+            Method: POST
+
+  FrostScanFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: scan.handler
+      Timeout: 300
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref AlertsTable}
+        - S3CrudPolicy: {BucketName: !Ref AudioBucket}
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, polly:SynthesizeSpeech]
+              Resource: '*'
+      Events:
+        Evening:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 17 * * ? *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+
+  ApiFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: api.handler
+      Environment:
+        Variables:
+          SCAN_FN: !Ref FrostScanFn
+          DEMO_KEY: !Ref DemoKey
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
+        - DynamoDBReadPolicy: {TableName: !Ref AlertsTable}
+        - S3ReadPolicy: {BucketName: !Ref AudioBucket}
+        - LambdaInvokePolicy: {FunctionName: !Ref FrostScanFn}
+      Events:
+        Risk:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: /risk, Method: GET}
+        ScanNow:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: /scan-now, Method: POST}
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  WebhookUrl:
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/telegram
