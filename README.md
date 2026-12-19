@@ -42,7 +42,7 @@ EventBridge Scheduler
   ├─ 8 AM daily   ──► Lambda: followup ─► "did frost hit?" buttons + learn forecast bias per place
   └─ 6 PM Sunday  ──► Lambda: weekly   ─► 7-night outlook voice note
 
-Amplify Hosting (React + Leaflet map) ──► Lambda: GET /risk, POST /scan-now (demo button)
+Amplify Hosting (React + Leaflet map) ──► Lambda: GET /risk, GET /alerts, POST /scan-now (demo button)
 All infrastructure in one SAM template.
 ```
 
@@ -51,7 +51,7 @@ All infrastructure in one SAM template.
 | **SAM** (open source) | The whole backend is one `template.yaml` |
 | **Strands Agents** (open source) | Q&A agent with forecast and crop-remedy tools |
 | **Lambda** ×6 | Telegram webhook, voice questions, evening scan, morning follow-up, weekly outlook, dashboard API |
-| **API Gateway HTTP API** | `/telegram`, `/risk`, `/scan-now`, with throttling |
+| **API Gateway HTTP API** | `/telegram`, `/risk`, `/alerts`, `/scan-now`, with throttling |
 | **EventBridge Scheduler** | 5 PM daily scan, 8 AM daily follow-up, Sunday 6 PM outlook (Asia/Kolkata) |
 | **Bedrock (Nova Lite)** | Writes advisories, weekly outlooks and village lists in five languages |
 | **Polly (Kajal, neural)** | Turns them into Hindi or Indian-English voice notes |
@@ -90,7 +90,7 @@ src/followup.py      8 AM feedback question + forecast calibration
 src/weekly.py        Sunday outlook
 src/voice.py         voice questions via Transcribe
 src/advice.py        crop remedies, crop stage, flowering adjustment
-src/api.py           /risk and /scan-now
+src/api.py           /risk, /alerts and /scan-now
 src/db.py            DynamoDB tables
 tests/               frost logic + onboarding flow (no AWS needed)
 web/                 Vite + React + react-leaflet dashboard
@@ -133,8 +133,10 @@ The demo button sends every farmer a note even on a safe night, so the flow alwa
 ## Security notes
 
 - The webhook rejects any request without Telegram's `secret_token` header.
-- `/scan-now` needs the `DemoKey` header. All routes are throttled.
-- The public `/risk` map shows farmers rounded to about 1 km, by first name only. Chat IDs are never exposed.
+- `/scan-now` and `/alerts` need the `DemoKey` header. `/scan-now` runs at most once every 2 minutes. All routes are throttled.
+- The public `/risk` map shows only how many farmers are registered in each ~10 km area: no names, crops or field locations. Alert texts and voice notes are behind the demo key.
+- Each farmer can ask 20 questions a day (typed or voice), which caps Bedrock, Transcribe and Polly spending. Set `VoiceConcurrency` once your account's Lambda limit allows, so a flood of voice notes cannot block the evening scan.
+- The evening scan splits farmers into chunks of 10, each run as its own invocation. A farmer is marked when alerted, so a retried chunk or a repeated run never sends the same alert twice.
 - Shortcuts for the hackathon: the bot token is a Lambda environment variable (Secrets Manager next),
   and the scan runs farmers one after another (fan out with SQS beyond a few hundred).
 

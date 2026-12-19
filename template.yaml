@@ -25,6 +25,17 @@ Parameters:
   ModelId:
     Type: String
     Default: us.amazon.nova-lite-v1:0
+  VoiceConcurrency:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: >-
+      Max voice questions processed at once, so a flood can't use up the account's Lambda capacity and
+      block the 5 PM scan. 0 = no cap. New accounts with a 10-execution limit can't reserve any; set 2-5
+      after AWS raises the limit.
+
+Conditions:
+  CapVoice: !Not [!Equals [!Ref VoiceConcurrency, 0]]
 
 Globals:
   Function:
@@ -128,6 +139,7 @@ Resources:
     Properties:
       Handler: voice.handler
       Timeout: 150
+      ReservedConcurrentExecutions: !If [CapVoice, !Ref VoiceConcurrency, !Ref AWS::NoValue]
       Policies:
         - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
         - DynamoDBReadPolicy: {TableName: !Ref CalibrationTable}
@@ -141,10 +153,16 @@ Resources:
   FrostScanFn:
     Type: AWS::Serverless::Function
     Properties:
+      # Fixed name so the function can invoke itself for each chunk without a circular reference
+      FunctionName: !Sub ${AWS::StackName}-frost-scan
       Handler: scan.handler
       Timeout: 300
       Policies:
-        - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref FarmersTable}
+        - Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Sub arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-frost-scan
         - DynamoDBCrudPolicy: {TableName: !Ref AlertsTable}
         - DynamoDBCrudPolicy: {TableName: !Ref CalibrationTable}
         - S3CrudPolicy: {BucketName: !Ref AudioBucket}
@@ -158,6 +176,7 @@ Resources:
           Properties:
             ScheduleExpression: cron(0 17 * * ? *)
             ScheduleExpressionTimezone: Asia/Kolkata
+            Input: '{}'
 
   MorningFn:
     Type: AWS::Serverless::Function
@@ -204,13 +223,16 @@ Resources:
       Policies:
         - DynamoDBReadPolicy: {TableName: !Ref FarmersTable}
         - DynamoDBReadPolicy: {TableName: !Ref AlertsTable}
-        - DynamoDBReadPolicy: {TableName: !Ref CalibrationTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref CalibrationTable}  # holds the demo scan cooldown
         - S3ReadPolicy: {BucketName: !Ref AudioBucket}
         - LambdaInvokePolicy: {FunctionName: !Ref FrostScanFn}
       Events:
         Risk:
           Type: HttpApi
           Properties: {ApiId: !Ref HttpApi, Path: /risk, Method: GET}
+        Alerts:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: /alerts, Method: GET}
         ScanNow:
           Type: HttpApi
           Properties: {ApiId: !Ref HttpApi, Path: /scan-now, Method: POST}

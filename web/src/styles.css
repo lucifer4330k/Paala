@@ -38,6 +38,17 @@ h1, h2, p { margin: 0; }
   padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .stats dt { font-size: 15px; color: var(--ink); }
 .stats dd { margin: 0; font-size: 24px; font-weight: 600; color: var(--frost); font-variant-numeric: tabular-nums; }
+.unlock label { display: block; font-size: 20px; font-weight: 600; color: var(--frost); margin-bottom: 4px; }
+.unlock-row { display: flex; gap: 8px; margin-top: 10px; }
+.unlock input {
+  flex: 1; min-height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--night); color: var(--frost); font: 400 17px 'Mukta', sans-serif;
+}
+.unlock button {
+  min-height: 48px; padding: 0 20px; border: 0; border-radius: 10px; cursor: pointer;
+  background: var(--mustard); color: #1B1606; font: 600 17px 'Mukta', sans-serif;
+}
+.unlock input:focus-visible, .unlock button:focus-visible { outline: 3px solid var(--frost); outline-offset: 2px; }
 .feedback { margin-top: 6px; font-size: 14px; }
 .feedback.yes { color: var(--frost); }
 .feedback.no { color: var(--muted); }

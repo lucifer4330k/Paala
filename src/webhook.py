@@ -1,6 +1,7 @@
 """Telegram webhook: onboarding (/start -> language -> location -> crop -> sowing -> livestock),
 typed and voice questions, frost feedback buttons, and the village leader list."""
 import base64
+import datetime
 import hmac
 import json
 import os
@@ -32,6 +33,7 @@ T = {
         "listening": "🎧 सुन रहा हूँ...",
         "too_long": "कृपया 1 मिनट से छोटा संदेश भेजें।",
         "thanks": "🙏 धन्यवाद! इससे हमारा अनुमान और सटीक होता है।",
+        "quota": "आज के सवालों की सीमा पूरी हो गई। कल फिर पूछें। शाम का पाला अलर्ट रोज़ की तरह आएगा।",
     },
     "en": {
         "loc": "📍 Tap the button below to share your field's location (best sent from the field).",
@@ -48,6 +50,7 @@ T = {
         "listening": "🎧 Listening...",
         "too_long": "Please send a voice message shorter than 1 minute.",
         "thanks": "🙏 Thank you! This makes our forecast more accurate.",
+        "quota": "You've reached today's question limit. Ask again tomorrow; your evening frost alert still comes.",
     },
     "pa": {
         "loc": "📍 ਹੇਠਾਂ ਬਟਨ ਦਬਾ ਕੇ ਆਪਣੇ ਖੇਤ ਦੀ ਲੋਕੇਸ਼ਨ ਭੇਜੋ।",
@@ -64,6 +67,7 @@ T = {
         "listening": "🎧 ਸੁਣ ਰਿਹਾ ਹਾਂ...",
         "too_long": "ਕਿਰਪਾ ਕਰਕੇ 1 ਮਿੰਟ ਤੋਂ ਛੋਟਾ ਸੁਨੇਹਾ ਭੇਜੋ।",
         "thanks": "🙏 ਧੰਨਵਾਦ! ਇਸ ਨਾਲ ਸਾਡਾ ਅਨੁਮਾਨ ਹੋਰ ਸਹੀ ਹੁੰਦਾ ਹੈ।",
+        "quota": "ਅੱਜ ਦੇ ਸਵਾਲਾਂ ਦੀ ਹੱਦ ਪੂਰੀ ਹੋ ਗਈ। ਕੱਲ੍ਹ ਫਿਰ ਪੁੱਛੋ। ਸ਼ਾਮ ਦਾ ਕੋਰਾ ਅਲਰਟ ਆਮ ਵਾਂਗ ਆਵੇਗਾ।",
     },
 }
 # Rajasthani and Bhojpuri speakers read Hindi; their alerts and voice notes are in their own language.
@@ -78,6 +82,8 @@ VILLAGE_HELP = ("👥 गाँव सूची / Village list\n"
 MAX_QUESTION = 500   # cap model input from untrusted users
 MAX_MEMBERS = 200
 MAX_VOICE_SECONDS = 60
+DAILY_QUESTIONS = 20  # typed + voice, per farmer per day
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
 
 def t_for(lang):
@@ -136,15 +142,26 @@ def handle(update):
     elif done and "voice" in msg:
         if msg["voice"].get("duration", 0) > MAX_VOICE_SECONDS:
             tg.send_message(chat_id, t["too_long"])
-        else:
+        elif quota_ok(chat_id, t):
             invoke_voice({"chat_id": chat_id, "file_id": msg["voice"]["file_id"]})
             tg.send_message(chat_id, t["listening"])
     elif done and text:
+        if not quota_ok(chat_id, t):
+            return
         tg.call("sendChatAction", chat_id=chat_id, action="typing")
         from agent import ask  # lazy: keeps onboarding cold starts fast
         tg.send_message(chat_id, ask(farmer, text[:MAX_QUESTION]))
     elif text or "voice" in msg:
         tg.send_message(chat_id, t["finish"])
+
+
+def quota_ok(chat_id, t):
+    """Each question costs Bedrock (and Transcribe + Polly for voice), and anyone on Telegram can register."""
+    today = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+    if db.take_quota(chat_id, today, DAILY_QUESTIONS):
+        return True
+    tg.send_message(chat_id, t["quota"])
+    return False
 
 
 def buttons(pairs, per_row=2):

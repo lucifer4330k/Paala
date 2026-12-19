@@ -1,4 +1,5 @@
 """Evening scan: forecast -> risk (with learned bias and crop stage) -> advisory -> Polly voice -> Telegram."""
+import datetime
 import json
 import os
 import time
@@ -17,6 +18,9 @@ from advisory import make_advisory, make_village_list, to_voice
 from weather import frost_risk, hazards, night_forecast
 
 s3 = boto3.client("s3")
+lam = boto3.client("lambda")
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+CHUNK = 10
 LEVEL_LABEL = {
     "hi": ("पाला", {"none": "कोई खतरा नहीं", "moderate": "मध्यम", "high": "ज़्यादा", "severe": "बहुत ज़्यादा"}),
     "en": ("Frost", {"none": "no risk", "moderate": "moderate", "high": "high", "severe": "severe"}),
@@ -27,12 +31,30 @@ MAX_LISTED = 40  # shortcut: one model call lists at most 40 villagers; chunk th
 
 
 def handler(event, _ctx):
-    force = bool((event or {}).get("force"))  # demo button: send even on a safe night
+    """Dispatcher: split farmers into chunks and run each chunk as its own async invocation of this function.
+    A chunk of 10 takes about a minute, so the scan scales with chunks instead of hitting the 300 s limit."""
+    event = event or {}
+    if "chat_ids" in event:
+        return work(event["chat_ids"], event["run"], bool(event.get("force")))
+    force = bool(event.get("force"))  # demo button: send even on a safe night
+    # One run id per evening (or per demo click): a retried or repeated run skips farmers already alerted.
+    run = event.get("run") or datetime.datetime.now(IST).strftime("%Y-%m-%d")
     farmers = db.scan_all(db.farmers, FilterExpression=Attr("step").eq("done"))
+    ids = [f["chat_id"] for f in sorted(farmers, key=db.loc_key)]  # neighbours share a chunk and one forecast
+    for i in range(0, len(ids), CHUNK):
+        lam.invoke(FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
+                   Payload=json.dumps({"chat_ids": ids[i:i + CHUNK], "run": run, "force": force}).encode())
+    print(json.dumps({"farmers": len(ids), "run": run, "force": force}))
+    return {"farmers": len(ids), "chunks": -(-len(ids) // CHUNK)}
+
+
+def work(chat_ids, run, force):
     cache, sent = {}, 0
-    # shortcut: sequential loop fits a few hundred farmers in 300 s; fan out via SQS beyond that
-    for f in farmers:
+    for chat_id in chat_ids:
         try:
+            f = db.farmers.get_item(Key={"chat_id": chat_id}).get("Item")
+            if not f or f.get("step") != "done":
+                continue
             key = db.loc_key(f)
             if key not in cache:
                 n, b = night_forecast(*key), db.bias_for(key)
@@ -40,17 +62,39 @@ def handler(event, _ctx):
                 record_forecast(key, n)
             place_risk, hz = cache[key]
             risk = adjust(place_risk, stage(f.get("crop"), f.get("sown_ts")))
-            risky_place = place_risk["level"] != "none" or hz["fog"]
             if not (risk["level"] != "none" or hz["fog"] or (hz["cold_wave"] and f.get("livestock")) or force):
                 continue
-            alert(f, risk, hz, key)
+            if not claim(chat_id, run):
+                continue  # already alerted in this run (Lambda retry or duplicate dispatch)
+            try:
+                alert(f, risk, hz, key)
+            except Exception:
+                release(chat_id, run)  # let the retry send it: a missed alert is worse than a late one
+                raise
             sent += 1
-            if f.get("members") and (risky_place or force):
+            if f.get("members") and (place_risk["level"] != "none" or hz["fog"] or force):
                 village_list(f, place_risk, hz)
         except Exception:
             traceback.print_exc()  # one bad farmer must not block everyone else's alert
-    print(json.dumps({"farmers": len(farmers), "sent": sent, "force": force}))
-    return {"farmers": len(farmers), "sent": sent}
+    print(json.dumps({"chunk": len(chat_ids), "sent": sent, "run": run}))
+    return {"sent": sent}
+
+
+def claim(chat_id, run):
+    try:
+        db.update(db.farmers, {"chat_id": chat_id}, {"alerted_run": run},
+                  condition="attribute_not_exists(#alerted_run) OR #alerted_run <> :run", values={":run": run})
+        return True
+    except db.ConditionFailed:
+        return False
+
+
+def release(chat_id, run):
+    try:
+        db.update(db.farmers, {"chat_id": chat_id}, {"alerted_run": ""},
+                  condition="#alerted_run = :run", values={":run": run})
+    except db.ConditionFailed:
+        pass
 
 
 def record_forecast(key, n):

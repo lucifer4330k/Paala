@@ -123,6 +123,13 @@ def load_webhook():
     db = types.ModuleType("db")
     db.farmers, db.alerts = FakeTable(), FakeTable()
     db.update, db.ConditionFailed = fake_update, ConditionFailed
+    used = {}
+
+    def take_quota(chat_id, today, limit):
+        n = used.get((chat_id, today), 0)
+        used[(chat_id, today)] = n + 1
+        return n < limit
+    db.take_quota = take_quota
     tg = types.ModuleType("telegram")
     tg.send_message = lambda chat_id, text, markup=None: sent.append((text, markup))
     tg.call = lambda *a, **k: None
@@ -216,3 +223,14 @@ def test_voice_message_goes_to_voice_lambda():
     webhook.handler(msg(chat, voice={"file_id": "long", "duration": 300}), None)
     assert invoked == [{"chat_id": "8", "file_id": "abc"}]
     assert "1 मिनट" in sent[-1][0]
+
+
+def test_daily_question_quota():
+    webhook, _, sent, invoked = load_webhook()
+    chat = {"id": 4}
+    register(webhook, chat)
+    webhook.DAILY_QUESTIONS = 1
+    webhook.handler(msg(chat, voice={"file_id": "first", "duration": 5}), None)
+    webhook.handler(msg(chat, voice={"file_id": "second", "duration": 5}), None)
+    assert invoked == [{"chat_id": "4", "file_id": "first"}]
+    assert "सीमा" in sent[-1][0]

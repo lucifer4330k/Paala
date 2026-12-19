@@ -24,7 +24,10 @@ function timeAgo(ts) {
 export default function App() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  const [scan, setScan] = useState('idle') // idle | running | sent | failed
+  const [scan, setScan] = useState('idle') // idle | running | sent | busy | failed
+  const [key, setKey] = useState(() => localStorage.getItem('paala-demo-key') || '')
+  const [keyInput, setKeyInput] = useState('')
+  const [alerts, setAlerts] = useState(null) // null until unlocked with the demo key
 
   const load = () =>
     fetch(`${API}/risk`)
@@ -32,23 +35,39 @@ export default function App() {
       .then((d) => { setData(d); setError('') })
       .catch((e) => setError(`Could not load tonight's forecast: ${e.message}. Check VITE_API_URL.`))
 
-  useEffect(() => { load() }, [])
-
-  async function runScan() {
-    let key = localStorage.getItem('paala-demo-key')
-    if (!key) {
-      key = window.prompt('Demo key (the DemoKey you set at deploy time):')
-      if (!key) return
-    }
-    setScan('running')
-    const r = await fetch(`${API}/scan-now`, { method: 'POST', headers: { 'x-demo-key': key } }).catch(() => null)
-    if (r && r.status === 401) localStorage.removeItem('paala-demo-key')
-    else if (r && r.ok) localStorage.setItem('paala-demo-key', key)
-    setScan(r && r.ok ? 'sent' : 'failed')
-    if (r && r.ok) setTimeout(load, 20000) // voice notes take a few seconds each; refresh history after
+  // Alert history holds farmers' names and messages, so the API only returns it with the demo key.
+  const loadAlerts = (k = key) => {
+    if (!k) return
+    fetch(`${API}/alerts`, { headers: { 'x-demo-key': k } })
+      .then((r) => {
+        if (r.status === 401) { localStorage.removeItem('paala-demo-key'); setKey(''); setAlerts(null); return null }
+        return r.ok ? r.json() : null
+      })
+      .then((d) => d && setAlerts(d.alerts))
+      .catch(() => {})
   }
 
-  const points = data ? [...data.villages, ...data.farmers.map((f) => ({ ...f, farmer: true }))] : []
+  useEffect(() => { load(); loadAlerts() }, [])
+
+  function unlock(e) {
+    e.preventDefault()
+    const k = keyInput.trim()
+    if (!k) return
+    localStorage.setItem('paala-demo-key', k)
+    setKey(k)
+    setKeyInput('')
+    loadAlerts(k)
+  }
+
+  async function runScan() {
+    setScan('running')
+    const r = await fetch(`${API}/scan-now`, { method: 'POST', headers: { 'x-demo-key': key } }).catch(() => null)
+    if (r && r.status === 401) { localStorage.removeItem('paala-demo-key'); setKey('') }
+    setScan(r && r.ok ? 'sent' : r && r.status === 429 ? 'busy' : 'failed')
+    if (r && r.ok) setTimeout(() => { load(); loadAlerts() }, 20000) // voice notes take a few seconds each
+  }
+
+  const points = data ? [...data.villages, ...(data.farmer_areas || []).map((f) => ({ ...f, farmer: true }))] : []
   const coldest = [...(data?.villages || [])].filter((v) => v.tmin != null).sort((a, b) => a.tmin - b.tmin).slice(0, 6)
 
   return (
@@ -65,7 +84,7 @@ export default function App() {
                 weight: p.farmer || p.fog ? 3 : 1, dashArray: p.fog ? '3 4' : null,
                 fillColor: lv(p.level).color, fillOpacity: 0.85 }}>
               <Tooltip>
-                <strong>{p.farmer ? `${p.name} · ${p.crop}` : p.name}</strong><br />
+                <strong>{p.farmer ? `${p.count} registered ${p.count === 1 ? 'farmer' : 'farmers'} in this area` : p.name}</strong><br />
                 {lv(p.level).en} · min {p.tmin}°C at {p.coldest_at}<br />
                 soil {p.soil_min}°C{p.clear ? ', clear sky' : ''}{p.calm ? ', calm wind' : ''}
                 {p.fog && <><br />Dense fog at dawn: {p.visibility_m} m at {p.fog_at}</>}
@@ -80,7 +99,7 @@ export default function App() {
             <li key={l}><span className="dot" style={{ background: LEVELS[l].color, width: LEVELS[l].r, height: LEVELS[l].r }} />{LEVELS[l].en}</li>
           ))}
           <li><span className="dot ring fog" />Dense fog at dawn</li>
-          <li><span className="dot ring" />Registered farmer</li>
+          <li><span className="dot ring" />Registered farmers (about 10 km area)</li>
         </ul>
       </main>
 
@@ -104,7 +123,7 @@ export default function App() {
               </li>
             ))}
           </ol>
-          {data && <p className="muted small">{data.farmers.length} {data.farmers.length === 1 ? 'farmer' : 'farmers'} registered · updated {timeAgo(data.generated)}</p>}
+          {data && <p className="muted small">{data.stats.farmers} {data.stats.farmers === 1 ? 'farmer' : 'farmers'} registered · updated {timeAgo(data.generated)}</p>}
         </section>
 
         {data?.stats && (
@@ -117,23 +136,39 @@ export default function App() {
           </section>
         )}
 
-        <section>
-          <button className="scan" onClick={runScan} disabled={scan === 'running'}>
-            {scan === 'running' ? 'Starting scan…' : "Run tonight's scan"}
-          </button>
-          <p className="muted small" aria-live="polite">
-            {scan === 'idle' && 'Checks every registered field now and sends each farmer their voice note.'}
-            {scan === 'running' && 'Starting…'}
-            {scan === 'sent' && 'Scan started. Voice notes arrive on Telegram within a minute.'}
-            {scan === 'failed' && 'Scan did not start. Check the demo key and try again.'}
-          </p>
-        </section>
+        {!key ? (
+          <section>
+            <form className="unlock" onSubmit={unlock}>
+              <label htmlFor="demo-key">Demo key</label>
+              <p className="muted small" id="demo-key-help">Unlocks the scan button and the alerts sent to farmers. It's the DemoKey set at deploy time.</p>
+              <div className="unlock-row">
+                <input id="demo-key" type="password" autoComplete="off" aria-describedby="demo-key-help"
+                  value={keyInput} onChange={(e) => setKeyInput(e.target.value)} />
+                <button type="submit">Unlock</button>
+              </div>
+            </form>
+          </section>
+        ) : (
+          <section>
+            <button className="scan" onClick={runScan} disabled={scan === 'running'}>
+              {scan === 'running' ? 'Starting scan…' : "Run tonight's scan"}
+            </button>
+            <p className="muted small" aria-live="polite">
+              {scan === 'idle' && 'Checks every registered field now and sends each farmer their voice note.'}
+              {scan === 'running' && 'Starting…'}
+              {scan === 'sent' && 'Scan started. Voice notes arrive on Telegram within a minute.'}
+              {scan === 'busy' && 'A scan already ran in the last 2 minutes. Wait a moment, then try again.'}
+              {scan === 'failed' && 'Scan did not start. Check the demo key and try again.'}
+            </p>
+          </section>
+        )}
 
         <section>
           <h2>Voice alerts sent</h2>
-          {data && data.alerts.length === 0 && <p className="muted">No alerts yet. Run tonight's scan to send the first one.</p>}
+          {!key && <p className="muted">Enter the demo key to see the alerts sent to farmers.</p>}
+          {alerts && alerts.length === 0 && <p className="muted">No alerts yet. Run tonight's scan to send the first one.</p>}
           <ul className="alerts">
-            {data?.alerts.map((a) => (
+            {alerts?.map((a) => (
               <li key={a.ts + a.name}>
                 <div className="who">
                   <span>{a.name} · {a.crop}</span>
