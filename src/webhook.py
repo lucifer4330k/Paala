@@ -109,8 +109,14 @@ def on_button(cq):
                         {"keyboard": [[{"text": T[val]["loc_btn"], "request_location": True}]],
                          "resize_keyboard": True, "one_time_keyboard": True})
     elif kind == "crop" and val in CROPS:
-        farmer = db.farmers.update_item(Key={"chat_id": chat_id},
-                                        UpdateExpression="SET crop = :c, step = :s",
-                                        ExpressionAttributeValues={":c": val, ":s": "done"},
-                                        ReturnValues="ALL_NEW")["Attributes"]
+        # only from the crop step: an old crop button must not mark a farmer "done" without a location
+        try:
+            farmer = db.farmers.update_item(Key={"chat_id": chat_id},
+                                            UpdateExpression="SET crop = :c, step = :s",
+                                            ConditionExpression="step = :want AND attribute_exists(lat)",
+                                            ExpressionAttributeValues={":c": val, ":s": "done", ":want": "crop"},
+                                            ReturnValues="ALL_NEW")["Attributes"]
+        except db.farmers.meta.client.exceptions.ConditionalCheckFailedException:
+            tg.send_message(chat_id, "Send /start to register again. रजिस्टर करने के लिए /start दबाएं।")
+            return
         tg.send_message(chat_id, T[farmer.get("lang", "hi")]["done"])

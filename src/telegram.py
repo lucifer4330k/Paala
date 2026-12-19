@@ -7,11 +7,20 @@ def _api(method):
     return f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/{method}"
 
 
-def call(method, **payload):
-    r = requests.post(_api(method), json=payload, timeout=15)
+def _post(method, **kw):
+    # requests puts the full URL (with the bot token) in exception messages: never let them reach logs
+    try:
+        r = requests.post(_api(method), **kw)
+    except requests.RequestException as e:
+        print(f"telegram {method} failed: {type(e).__name__}")
+        return None
     if not r.ok:
         print(f"telegram {method} failed: {r.status_code} {r.text[:300]}")
     return r
+
+
+def call(method, **payload):
+    return _post(method, json=payload, timeout=15)
 
 
 def send_message(chat_id, text, reply_markup=None):
@@ -23,11 +32,7 @@ def send_message(chat_id, text, reply_markup=None):
 
 def send_voice(chat_id, mp3, caption=""):
     data = {"chat_id": chat_id, "caption": caption}
-    r = requests.post(_api("sendVoice"), data=data,
-                      files={"voice": ("paala.mp3", mp3, "audio/mpeg")}, timeout=30)
-    if not r.ok:  # some clients reject MP3 as a voice bubble; audio always works
-        r = requests.post(_api("sendAudio"), data=data,
-                          files={"audio": ("paala.mp3", mp3, "audio/mpeg")}, timeout=30)
-    if not r.ok:
-        print(f"telegram voice failed: {r.status_code} {r.text[:300]}")
+    r = _post("sendVoice", data=data, files={"voice": ("paala.mp3", mp3, "audio/mpeg")}, timeout=30)
+    if r is None or not r.ok:  # some clients reject MP3 as a voice bubble; audio always works
+        r = _post("sendAudio", data=data, files={"audio": ("paala.mp3", mp3, "audio/mpeg")}, timeout=30)
     return r

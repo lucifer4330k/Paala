@@ -3,6 +3,7 @@ import json
 import os
 import time
 import traceback
+import uuid
 from decimal import Decimal
 
 import boto3
@@ -47,7 +48,7 @@ def alert(f, risk, key):
     mp3 = to_voice(text, lang)
 
     ts = int(time.time())
-    audio_key = f"alerts/{chat_id}/{ts}.mp3"
+    audio_key = f"alerts/{uuid.uuid4().hex}.mp3"  # opaque: the key ends up in public presigned URLs
     s3.put_object(Bucket=os.environ["AUDIO_BUCKET"], Key=audio_key, Body=mp3, ContentType="audio/mpeg")
 
     level = LEVEL_HI[risk["level"]] if lang == "hi" else risk["level"]

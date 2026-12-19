@@ -40,7 +40,14 @@ def test_coldest_hour():
 
 # ---- webhook onboarding flow with in-memory stubs ----
 
+class ConditionFailed(Exception):
+    pass
+
+
 class FakeTable:
+    meta = types.SimpleNamespace(client=types.SimpleNamespace(
+        exceptions=types.SimpleNamespace(ConditionalCheckFailedException=ConditionFailed)))
+
     def __init__(self):
         self.rows = {}
 
@@ -51,8 +58,13 @@ class FakeTable:
         row = self.rows.get(Key["chat_id"])
         return {"Item": row} if row else {}
 
-    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues, ReturnValues=None):
+    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues, ReturnValues=None,
+                    ConditionExpression=None):
         row = self.rows.setdefault(Key["chat_id"], {"chat_id": Key["chat_id"]})
+        if ConditionExpression:  # only the one condition webhook uses
+            assert ConditionExpression == "step = :want AND attribute_exists(lat)"
+            if row.get("step") != ExpressionAttributeValues[":want"] or "lat" not in row:
+                raise ConditionFailed()
         for part in UpdateExpression.removeprefix("SET ").split(","):
             field, val = (s.strip() for s in part.split("="))
             row[field] = ExpressionAttributeValues[val]
@@ -95,3 +107,12 @@ def test_full_onboarding():
     f = db.farmers.rows["42"]
     assert (f["name"], f["lang"], f["crop"], f["step"], float(f["lat"])) == ("Ramesh", "hi", "sarson", "done", 30.21)
     assert sent[-1][0].startswith("✅")
+
+
+def test_stale_crop_button_cannot_skip_location():
+    webhook, db, sent = load_webhook()
+    os.environ["TELEGRAM_SECRET"] = "s" * 16
+    chat = {"id": 7}
+    webhook.handler(event({"message": {"chat": chat, "from": {"first_name": "A"}, "text": "/start"}}), None)
+    webhook.handler(event({"callback_query": {"id": "1", "data": "crop:aloo", "message": {"chat": chat}}}), None)
+    assert db.farmers.rows["7"]["step"] == "lang" and "/start" in sent[-1][0]
